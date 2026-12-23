@@ -779,7 +779,7 @@ function updateSwitchCameraUI() {
   const btn = $('#switchCameraBtn');
   const label = $('#switchCameraLabel');
   if (btn) btn.setAttribute('aria-pressed', String(isRear));
-  if (label) label.textContent = isRear ? 'Rear cam' : 'Front cam';
+  if (label) label.textContent = isRear ? 'Front camera' : 'Back camera';
   const video = $('#cameraVideo');
   if (video) video.classList.toggle('rear-camera', isRear);
 }
@@ -845,7 +845,14 @@ async function switchCameraFacing() {
   updateSwitchCameraUI();
 
   if (!cameraStream) {
-    showToast(`Camera set to ${nextMode === 'environment' ? 'rear' : 'front'}. Tap Start camera to open it.`);
+    try {
+      await startCameraStream();
+    } catch (error) {
+      cameraFacingMode = previousMode;
+      updateSwitchCameraUI();
+      stopCamera();
+      setStatus(error.name === 'NotAllowedError' ? 'Camera permission was declined. Enable it in browser settings, then try again.' : `Could not open ${nextMode === 'environment' ? 'back' : 'front'} camera: ${error.message}`, 'warning');
+    }
     return;
   }
 
