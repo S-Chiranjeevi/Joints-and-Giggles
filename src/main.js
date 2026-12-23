@@ -51,6 +51,8 @@ let clerkConfigured = false;
 let mountedAuthMode = null;
 let lastAuthenticatedUserId = null;
 let cameraStream;
+let cameraFacingMode = 'user';
+let switchingCamera = false;
 let poseLandmarker;
 let animationFrame;
 let lastVideoTime = -1;
@@ -772,6 +774,33 @@ function beginMediaRecorderCapture() {
   return true;
 }
 
+function updateSwitchCameraUI() {
+  const isRear = cameraFacingMode === 'environment';
+  const btn = $('#switchCameraBtn');
+  const label = $('#switchCameraLabel');
+  if (btn) btn.setAttribute('aria-pressed', String(isRear));
+  if (label) label.textContent = isRear ? 'Rear cam' : 'Front cam';
+  const video = $('#cameraVideo');
+  if (video) video.classList.toggle('rear-camera', isRear);
+}
+
+async function openCameraStreamForFacing(mode) {
+  try {
+    return await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: mode }, width: { ideal: 640 }, height: { ideal: 480 } },
+      audio: false
+    });
+  } catch (err) {
+    if (err.name === 'OverconstrainedError' || err.name === 'NotFoundError') {
+      return navigator.mediaDevices.getUserMedia({
+        video: { facingMode: mode },
+        audio: false
+      });
+    }
+    throw err;
+  }
+}
+
 async function startCameraStream() {
   if (cameraStream) return true;
   if (!navigator.mediaDevices?.getUserMedia) {
@@ -782,20 +811,18 @@ async function startCameraStream() {
     URL.revokeObjectURL(activePlaybackUrl);
     activePlaybackUrl = null;
   }
-  cameraStream = await navigator.mediaDevices.getUserMedia({
-    video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
-    audio: false
-  });
+  cameraStream = await openCameraStreamForFacing(cameraFacingMode);
   const video = $('#cameraVideo');
   video.controls = false;
   video.muted = true;
   video.classList.remove('uploaded-video');
+  updateSwitchCameraUI();
   video.src = '';
   video.srcObject = cameraStream;
   video.hidden = false;
   await video.play();
   $('#cameraPlaceholder').hidden = true;
-  $('#cameraStatus').textContent = 'Camera preview on · recording & analyzing locally';
+  $('#cameraStatus').textContent = `${cameraFacingMode === 'environment' ? 'Rear' : 'Front'} camera on · recording & analyzing locally`;
   $('#cameraButton').classList.add('camera-on');
   $('#cameraButton').innerHTML = '<span>◉</span> Stop camera';
   $('#poseBadge').classList.add('live');
@@ -804,6 +831,57 @@ async function startCameraStream() {
   setStatus('Loading 3D pose tracking and on-device ONNX form assessment model…');
   await startPoseModel();
   return true;
+}
+
+async function switchCameraFacing() {
+  if (switchingCamera) return;
+  if (mediaRecorder?.state === 'recording') {
+    showToast('Stop recording before switching between front and rear cameras.');
+    return;
+  }
+  const previousMode = cameraFacingMode;
+  const nextMode = previousMode === 'user' ? 'environment' : 'user';
+  cameraFacingMode = nextMode;
+  updateSwitchCameraUI();
+
+  if (!cameraStream) {
+    showToast(`Camera set to ${nextMode === 'environment' ? 'rear' : 'front'}. Tap Start camera to open it.`);
+    return;
+  }
+
+  switchingCamera = true;
+  const btn = $('#switchCameraBtn');
+  if (btn) btn.disabled = true;
+  try {
+    cameraStream.getTracks().forEach((track) => track.stop());
+    cameraStream = null;
+    const nextStream = await openCameraStreamForFacing(nextMode);
+    cameraStream = nextStream;
+    const video = $('#cameraVideo');
+    video.srcObject = cameraStream;
+    video.classList.remove('uploaded-video');
+    video.classList.toggle('rear-camera', nextMode === 'environment');
+    await video.play();
+    lastVideoTime = -1;
+    onnxCoach.reset();
+    $('#cameraStatus').textContent = `${nextMode === 'environment' ? 'Rear' : 'Front'} camera on · recording & analyzing locally`;
+    showToast(`Switched to ${nextMode === 'environment' ? 'rear' : 'front'} camera.`);
+  } catch (error) {
+    cameraFacingMode = previousMode;
+    updateSwitchCameraUI();
+    try {
+      cameraStream = await openCameraStreamForFacing(previousMode);
+      const video = $('#cameraVideo');
+      video.srcObject = cameraStream;
+      await video.play();
+    } catch {
+      stopCamera();
+    }
+    showToast(`Could not switch camera: ${error.message || 'camera unavailable'}.`);
+  } finally {
+    switchingCamera = false;
+    if (btn) btn.disabled = false;
+  }
 }
 
 function resetRecordingState() {
@@ -916,6 +994,10 @@ $('#cameraButton').addEventListener('click', async () => {
   }
 });
 
+$('#switchCameraBtn')?.addEventListener('click', () => {
+  switchCameraFacing();
+});
+
 $('#recordButton')?.addEventListener('click', async () => {
   if (mediaRecorder?.state === 'recording') {
     await stopAndAnalyzeRecording();
@@ -959,7 +1041,8 @@ function predictFrame() {
       const result = poseLandmarker.detectForVideo(video, performance.now());
       const points = Array.isArray(result.landmarks?.[0]) ? result.landmarks[0] : [];
       const worldPoints = Array.isArray(result.worldLandmarks?.[0]) ? result.worldLandmarks[0] : [];
-      drawPose(points);
+      const isFrontCam = cameraFacingMode !== 'environment';
+      drawPose(points, isFrontCam);
       processPose(points, worldPoints);
       if (mediaRecorder?.state === 'recording' && points.length) {
         recordedImageFrames.push(points);
@@ -970,7 +1053,7 @@ function predictFrame() {
           lastSnapshotCaptureMs = nowMs;
           const elapsedSec = ((nowMs - recordStartMs) / 1000).toFixed(1);
           const imageDataUrl = capturePoseSnapshot(video, points, {
-            mirror: true,
+            mirror: isFrontCam,
             highlightJoints: activeHighlightJoints,
             badgeText: `${elapsedSec}s`
           });
@@ -1193,7 +1276,7 @@ function stopCamera() {
   renderFormCues([]);
   const video = $('#cameraVideo');
   video.controls = false;
-  video.srcObject = null; video.src = ''; video.classList.remove('uploaded-video'); video.hidden = true; $('#cameraPlaceholder').hidden = false;
+  video.srcObject = null; video.src = ''; video.classList.remove('uploaded-video', 'rear-camera'); video.hidden = true; $('#cameraPlaceholder').hidden = false;
   const canvas = $('#poseCanvas'); canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
   $('#cameraButton').classList.remove('camera-on'); $('#cameraButton').innerHTML = '<span>⌾</span> Start camera';
   $('#cameraStatus').textContent = 'Camera is off'; $('#poseBadge').classList.remove('live'); $('#poseBadge').querySelector('span:last-child').textContent = 'Camera off';

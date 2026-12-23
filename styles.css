@@ -395,3 +395,7 @@ body{font-size:17px}
   }
 }
 
+.coach-visual video.rear-camera{transform:none!important}
+.switch-camera-btn[aria-pressed="true"]{background:#e4f1e8;border-color:#8eb89b;color:#1b523e}
+.switch-camera-btn:disabled{opacity:.6;cursor:wait}
+
