@@ -784,21 +784,65 @@ function updateSwitchCameraUI() {
   if (video) video.classList.toggle('rear-camera', isRear);
 }
 
-async function openCameraStreamForFacing(mode) {
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function openCameraStreamForFacing(mode, excludeDeviceId = null) {
+  // 1) Try exact facingMode without restrictive resolution constraints first
   try {
     return await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: mode }, width: { ideal: 640 }, height: { ideal: 480 } },
+      video: { facingMode: { exact: mode } },
       audio: false
     });
   } catch (err) {
-    if (err.name === 'OverconstrainedError' || err.name === 'NotFoundError') {
-      return navigator.mediaDevices.getUserMedia({
-        video: { facingMode: mode },
-        audio: false
-      });
-    }
-    throw err;
+    if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') throw err;
   }
+
+  // 2) Fallback: enumerate cameras and pick a matching rear/front deviceId (or the alternate lens)
+  if (navigator.mediaDevices.enumerateDevices) {
+    try {
+      const devices = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
+      if (devices.length > 0) {
+        const pattern = mode === 'environment'
+          ? /back|rear|environment|world|outer|main/i
+          : /front|user|selfie|facetime/i;
+        let target = devices.find((d) => pattern.test(d.label || '') && d.deviceId !== excludeDeviceId);
+        if (!target && devices.length > 1 && excludeDeviceId) {
+          target = devices.find((d) => d.deviceId !== excludeDeviceId);
+        }
+        if (!target && mode === 'environment' && devices.length > 1) {
+          target = devices[devices.length - 1];
+        }
+        if (target?.deviceId) {
+          return await navigator.mediaDevices.getUserMedia({
+            video: { deviceId: { exact: target.deviceId } },
+            audio: false
+          });
+        }
+      }
+    } catch (err) {
+      if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') throw err;
+    }
+  }
+
+  // 3) Final fallback: ideal facingMode
+  return navigator.mediaDevices.getUserMedia({
+    video: { facingMode: { ideal: mode } },
+    audio: false
+  });
+}
+
+function stopMediaRecorderSilently() {
+  if (mediaRecorder) {
+    try {
+      mediaRecorder.ondataavailable = null;
+      mediaRecorder.onstop = null;
+      if (mediaRecorder.state !== 'inactive') mediaRecorder.stop();
+    } catch { /* ignore */ }
+    mediaRecorder = null;
+  }
+  resetRecordingState();
 }
 
 async function startCameraStream() {
@@ -835,10 +879,6 @@ async function startCameraStream() {
 
 async function switchCameraFacing() {
   if (switchingCamera) return;
-  if (mediaRecorder?.state === 'recording') {
-    showToast('Stop recording before switching between front and rear cameras.');
-    return;
-  }
   const previousMode = cameraFacingMode;
   const nextMode = previousMode === 'user' ? 'environment' : 'user';
   cameraFacingMode = nextMode;
@@ -860,19 +900,37 @@ async function switchCameraFacing() {
   const btn = $('#switchCameraBtn');
   if (btn) btn.disabled = true;
   try {
+    const oldTrack = cameraStream.getVideoTracks()[0];
+    const previousDeviceId = oldTrack?.getSettings?.().deviceId || null;
+    stopMediaRecorderSilently();
     cameraStream.getTracks().forEach((track) => track.stop());
     cameraStream = null;
-    const nextStream = await openCameraStreamForFacing(nextMode);
+    // Brief pause lets mobile camera hardware release the previous lens before opening the other one
+    await sleep(150);
+
+    const nextStream = await openCameraStreamForFacing(nextMode, previousDeviceId);
     cameraStream = nextStream;
+    const actualFacing = nextStream.getVideoTracks()[0]?.getSettings?.().facingMode;
+    if (actualFacing === 'user' || actualFacing === 'environment') {
+      cameraFacingMode = actualFacing;
+    }
+    updateSwitchCameraUI();
+
     const video = $('#cameraVideo');
     video.srcObject = cameraStream;
     video.classList.remove('uploaded-video');
-    video.classList.toggle('rear-camera', nextMode === 'environment');
     await video.play();
     lastVideoTime = -1;
     onnxCoach.reset();
-    $('#cameraStatus').textContent = `${nextMode === 'environment' ? 'Rear' : 'Front'} camera on · recording & analyzing locally`;
-    showToast(`Switched to ${nextMode === 'environment' ? 'rear' : 'front'} camera.`);
+    beginMediaRecorderCapture();
+
+    const label = cameraFacingMode === 'environment' ? 'Back' : 'Front';
+    $('#cameraStatus').textContent = `${label} camera on · recording & analyzing locally`;
+    if (nextMode === 'environment' && cameraFacingMode !== 'environment') {
+      showToast('No back camera detected on this device — kept front camera.');
+    } else {
+      showToast(`Switched to ${label.toLowerCase()} camera.`);
+    }
   } catch (error) {
     cameraFacingMode = previousMode;
     updateSwitchCameraUI();
@@ -881,6 +939,7 @@ async function switchCameraFacing() {
       const video = $('#cameraVideo');
       video.srcObject = cameraStream;
       await video.play();
+      beginMediaRecorderCapture();
     } catch {
       stopCamera();
     }

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'joints-giggles-shell-v11';
+const CACHE_NAME = 'joints-giggles-shell-v12';
 const REQUIRED_URLS = ['/', '/manifest.webmanifest'];
 const OPTIONAL_URLS = [
   '/icons/icon.svg',
