@@ -320,3 +320,78 @@ body{font-size:17px}
   .lang-select{max-width:140px;font-size:12px}
 }
 
+/* Enlarged, high-visibility live movement metrics cards (overrides earlier compact rules) */
+.metric-row.joint-metrics{
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:12px;
+  border:0;
+  padding:8px 0 14px;
+  margin-bottom:14px;
+}
+.metric-row.joint-metrics span{
+  min-width:0;
+  padding:15px 16px;
+  border:1px solid #dce5d8;
+  border-radius:13px;
+  background:#f5f8f2;
+  font-size:13px;
+  font-weight:600;
+  letter-spacing:.02em;
+  color:#586b60;
+  line-height:1.35;
+  overflow-wrap:break-word;
+}
+.metric-row.joint-metrics #detectedMetricCell{
+  grid-column:span 2;
+}
+.metric-row.joint-metrics b{
+  display:block;
+  font-size:20px;
+  font-weight:800;
+  color:#183832;
+  line-height:1.25;
+  margin-top:6px;
+  white-space:normal;
+  overflow-wrap:break-word;
+}
+.metric-row.joint-metrics #formMetric,
+.metric-row.joint-metrics #repMetric{
+  font-size:24px;
+}
+.exercise-select{
+  gap:14px;
+  padding-top:6px;
+}
+.exercise-select label{
+  font-size:15px;
+  font-weight:700;
+  color:#2b4b3f;
+}
+.exercise-select select{
+  font-size:15px;
+  font-weight:500;
+  min-height:50px;
+  padding:10px 14px;
+  border-radius:10px;
+}
+@media(max-width:760px){
+  .metric-row.joint-metrics{
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    gap:10px;
+  }
+  .metric-row.joint-metrics #detectedMetricCell{
+    grid-column:span 2;
+  }
+  .metric-row.joint-metrics span{
+    padding:12px 13px;
+    font-size:12px;
+  }
+  .metric-row.joint-metrics b{
+    font-size:18px;
+  }
+  .metric-row.joint-metrics #formMetric,
+  .metric-row.joint-metrics #repMetric{
+    font-size:21px;
+  }
+}
+
