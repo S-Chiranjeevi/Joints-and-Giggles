@@ -82,6 +82,29 @@ export class OnnxFormCoach {
     this.inferBusy = false;
     this.lastAssessment = null;
     this.repCount = 0;
+    this.smoothedCanon = null;
+    this.emaProbs = null;
+  }
+
+  smoothCanon(canon) {
+    if (!this.smoothedCanon || this.smoothedCanon.length !== canon.length) {
+      this.smoothedCanon = canon.map((j) => [j[0], j[1], j[2]]);
+      return this.smoothedCanon;
+    }
+    const alpha = 0.55;
+    const inv = 1 - alpha;
+    const out = new Array(canon.length);
+    for (let i = 0; i < canon.length; i++) {
+      const prev = this.smoothedCanon[i];
+      const curr = canon[i];
+      out[i] = [
+        prev[0] * inv + curr[0] * alpha,
+        prev[1] * inv + curr[1] * alpha,
+        prev[2] * inv + curr[2] * alpha,
+      ];
+    }
+    this.smoothedCanon = out;
+    return out;
   }
 
   instantKinematics(canon) {
@@ -126,9 +149,18 @@ export class OnnxFormCoach {
     const okLogits = Array.from(outputs.correctness_logits.data);
     const faultLogits = Array.from(outputs.fault_logits.data);
 
-    const exProbs = softmax(exLogits);
-    if (exProbs.length !== this.exercises.length) {
-      throw new Error(`Model returned ${exProbs.length} exercise classes, but ${this.exercises.length} labels are configured.`);
+    const rawProbs = softmax(exLogits);
+    if (rawProbs.length !== this.exercises.length) {
+      throw new Error(`Model returned ${rawProbs.length} exercise classes, but ${this.exercises.length} labels are configured.`);
+    }
+    let exProbs = rawProbs;
+    if (selectedMode === 'auto') {
+      if (!this.emaProbs || this.emaProbs.length !== rawProbs.length) {
+        this.emaProbs = rawProbs.slice();
+      } else {
+        this.emaProbs = this.emaProbs.map((p, i) => 0.5 * p + 0.5 * rawProbs[i]);
+      }
+      exProbs = this.emaProbs;
     }
     let bestIdx = 0;
     for (let i = 1; i < exProbs.length; i++) {
@@ -158,8 +190,9 @@ export class OnnxFormCoach {
   }
 
   async processFrame(worldLandmarks, imageLandmarks, nowMs, selectedMode = 'auto') {
-    const canon = mediapipeToCanon16(worldLandmarks, imageLandmarks);
-    if (!canon) return { hasPose: false };
+    const rawCanon = mediapipeToCanon16(worldLandmarks, imageLandmarks);
+    if (!rawCanon) return { hasPose: false };
+    const canon = this.smoothCanon(rawCanon);
 
     const kin = this.instantKinematics(canon);
     this.frames.push({ canon, kin, ts: nowMs });
@@ -233,8 +266,14 @@ export class OnnxFormCoach {
     }
 
     // Rolling inference while moving so user sees live exercise detection mid-rep
-    if (!repCompleted && this.repPhase === 'active' && !this.inferBusy && this.session && nowMs - this.lastInferAt > 480) {
-      const clip = this.frames.slice(Math.max(0, this.repStartIdx)).map((f) => f.canon);
+    // Also supports continuous sliding-window detection if movement stays active without dropping to idle
+    const rollingDue = this.repPhase === 'active' && nowMs - this.lastInferAt > 480;
+    const continuousDue = this.repPhase === 'idle' && excursion > 10 && nowMs - this.lastInferAt > 850;
+    if (!repCompleted && (rollingDue || continuousDue) && !this.inferBusy && this.session) {
+      const startIdx = this.repPhase === 'active'
+        ? Math.max(0, this.repStartIdx)
+        : Math.max(0, this.frames.length - 60);
+      const clip = this.frames.slice(startIdx).map((f) => f.canon);
       if (clip.length >= 16) {
         this.inferBusy = true;
         this.lastInferAt = nowMs;

@@ -11,7 +11,7 @@
  */
 
 export const SEQ_LEN = 60;
-export const NUM_FEATURES = 122;
+export const NUM_FEATURES = 142;
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 
@@ -191,12 +191,13 @@ export function computeSequenceFeatures(frames) {
   const seq = frames.length === SEQ_LEN ? frames : resampleCanonSequence(frames, SEQ_LEN);
   const { rel, pelDy } = alignAndNormalize(seq);
   const T = SEQ_LEN;
-  const staticArr = new Float32Array(T * 61);
+  const STATIC_DIM = 71;
+  const staticArr = new Float32Array(T * STATIC_DIM);
   const out = new Float32Array(T * NUM_FEATURES);
 
   for (let t = 0; t < T; t++) {
     const r = rel[t];
-    const base = t * 61;
+    const base = t * STATIC_DIM;
     // 15 joints * 3 = 45 (joints 1..15)
     let idx = base;
     for (let j = 1; j < 16; j++) {
@@ -206,10 +207,12 @@ export function computeSequenceFeatures(frames) {
     }
     staticArr[idx++] = pelDy[t];
 
+    const lShWr = angle3d(r[0], r[4], r[6]) / 180.0;
+    const rShWr = angle3d(r[0], r[7], r[9]) / 180.0;
     staticArr[idx++] = angle3d(r[0], r[4], r[5]) / 180.0;
     staticArr[idx++] = angle3d(r[0], r[7], r[8]) / 180.0;
-    staticArr[idx++] = angle3d(r[0], r[4], r[6]) / 180.0;
-    staticArr[idx++] = angle3d(r[0], r[7], r[9]) / 180.0;
+    staticArr[idx++] = lShWr;
+    staticArr[idx++] = rShWr;
     staticArr[idx++] = angle3d(r[4], r[5], r[6]) / 180.0;
     staticArr[idx++] = angle3d(r[7], r[8], r[9]) / 180.0;
     staticArr[idx++] = angle3d(r[2], r[10], r[11]) / 180.0;
@@ -231,14 +234,30 @@ export function computeSequenceFeatures(frames) {
     const knW = Math.hypot(r[11][0] - r[14][0], r[11][2] - r[14][2]);
     const anW = Math.hypot(r[12][0] - r[15][0], r[12][2] - r[15][2]);
     staticArr[idx++] = knW - anW;
+
+    // Anatomical plane & bilateral separation features (matches ml/features.py)
+    const lAx = r[6][0] - r[4][0], lAy = r[6][1] - r[4][1], lAz = r[6][2] - r[4][2];
+    const rAx = r[9][0] - r[7][0], rAy = r[9][1] - r[7][1], rAz = r[9][2] - r[7][2];
+    const lAl = Math.hypot(lAx, lAy, lAz) + 1e-6;
+    const rAl = Math.hypot(rAx, rAy, rAz) + 1e-6;
+    staticArr[idx++] = lAz / lAl;
+    staticArr[idx++] = rAz / rAl;
+    staticArr[idx++] = Math.abs(lAx) / lAl;
+    staticArr[idx++] = Math.abs(rAx) / rAl;
+    staticArr[idx++] = lAy;
+    staticArr[idx++] = rAy;
+    staticArr[idx++] = Math.abs(lShWr - rShWr);
+    staticArr[idx++] = dist3(r[6], r[9]);
+    staticArr[idx++] = r[5][2] - r[4][2];
+    staticArr[idx++] = r[8][2] - r[7][2];
   }
 
   for (let t = 0; t < T; t++) {
     const dstBase = t * NUM_FEATURES;
-    const sBase = t * 61;
-    for (let k = 0; k < 61; k++) {
+    const sBase = t * STATIC_DIM;
+    for (let k = 0; k < STATIC_DIM; k++) {
       out[dstBase + k] = staticArr[sBase + k];
-      out[dstBase + 61 + k] = t > 0 ? staticArr[sBase + k] - staticArr[(t - 1) * 61 + k] : 0.0;
+      out[dstBase + STATIC_DIM + k] = t > 0 ? staticArr[sBase + k] - staticArr[(t - 1) * STATIC_DIM + k] : 0.0;
     }
   }
   return out;

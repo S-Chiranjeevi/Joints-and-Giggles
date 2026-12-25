@@ -70,7 +70,7 @@ def align_and_normalize(raw_seqs: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 
 def compute_sequence_features(raw_seqs: np.ndarray) -> np.ndarray:
-    """Compute [N, T, 122] body-aligned pose, anatomical angle, and velocity features."""
+    """Compute [N, T, 142] body-aligned pose, anatomical angle, plane, bilateral, and velocity features."""
     rel, pel_dy = align_and_normalize(raw_seqs)
     N, T, _, _ = rel.shape
 
@@ -99,17 +99,36 @@ def compute_sequence_features(raw_seqs: np.ndarray) -> np.ndarray:
     an_w = np.linalg.norm(rel[:, :, 12, [0, 2]] - rel[:, :, 15, [0, 2]], axis=-1)
     valgus = kn_w - an_w
 
+    # Anatomical plane & bilateral separation features (key for flexion/scaption/abduction/curl/row/idle)
+    l_arm_v = rel[:, :, 6] - rel[:, :, 4]
+    r_arm_v = rel[:, :, 9] - rel[:, :, 7]
+    l_arm_len = np.linalg.norm(l_arm_v, axis=-1) + 1e-6
+    r_arm_len = np.linalg.norm(r_arm_v, axis=-1) + 1e-6
+    l_sh_fwd_cos = l_arm_v[:, :, 2] / l_arm_len
+    r_sh_fwd_cos = r_arm_v[:, :, 2] / r_arm_len
+    l_sh_lat_cos = np.abs(l_arm_v[:, :, 0]) / l_arm_len
+    r_sh_lat_cos = np.abs(r_arm_v[:, :, 0]) / r_arm_len
+    l_wr_y_rel_sh = l_arm_v[:, :, 1]
+    r_wr_y_rel_sh = r_arm_v[:, :, 1]
+    bilat_arm_diff = np.abs(l_sh_wr - r_sh_wr)
+    wr_dist = np.linalg.norm(rel[:, :, 6] - rel[:, :, 9], axis=-1)
+    l_elb_z_rel_sh = rel[:, :, 5, 2] - rel[:, :, 4, 2]
+    r_elb_z_rel_sh = rel[:, :, 8, 2] - rel[:, :, 7, 2]
+
     angles = np.stack([
         l_sh_el, r_sh_el, l_sh_wr, r_sh_wr, l_elb, r_elb,
         l_hip, r_hip, l_kne, r_kne, torso_fwd, torso_lat,
         sh_tilt, hip_tilt, valgus,
-    ], axis=-1)  # [N, T, 15]
+        l_sh_fwd_cos, r_sh_fwd_cos, l_sh_lat_cos, r_sh_lat_cos,
+        l_wr_y_rel_sh, r_wr_y_rel_sh, bilat_arm_diff, wr_dist,
+        l_elb_z_rel_sh, r_elb_z_rel_sh,
+    ], axis=-1)  # [N, T, 25]
 
     pos_flat = rel[:, :, 1:, :].reshape(N, T, -1)  # 15 * 3 = 45
-    static = np.concatenate([pos_flat, pel_dy[:, :, None], angles], axis=-1)  # 61
+    static = np.concatenate([pos_flat, pel_dy[:, :, None], angles], axis=-1)  # 71
     vel = np.zeros_like(static)
     vel[:, 1:, :] = static[:, 1:, :] - static[:, :-1, :]
-    return np.concatenate([static, vel], axis=-1).astype(np.float32)  # 122
+    return np.concatenate([static, vel], axis=-1).astype(np.float32)  # 142
 
 
 def compute_biomechanical_metrics(raw_seqs: np.ndarray) -> dict[str, np.ndarray]:

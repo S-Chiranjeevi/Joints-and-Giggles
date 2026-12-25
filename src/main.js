@@ -1078,12 +1078,20 @@ $('#recordButton')?.addEventListener('click', async () => {
 });
 async function startPoseModel() {
   const vision = await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/wasm');
-  const options = {
-    baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task' },
-    runningMode: 'VIDEO', numPoses: 1, minPoseDetectionConfidence: 0.55, minPosePresenceConfidence: 0.55, minTrackingConfidence: 0.5
-  };
-  const posePromise = PoseLandmarker.createFromOptions(vision, { ...options, baseOptions: { ...options.baseOptions, delegate: 'GPU' } })
-    .catch(() => PoseLandmarker.createFromOptions(vision, options));
+  const fullPath = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task';
+  const litePath = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
+  const buildOpts = (modelAssetPath, delegate) => ({
+    baseOptions: delegate ? { modelAssetPath, delegate } : { modelAssetPath },
+    runningMode: 'VIDEO',
+    numPoses: 1,
+    minPoseDetectionConfidence: 0.5,
+    minPosePresenceConfidence: 0.5,
+    minTrackingConfidence: 0.5,
+  });
+  const posePromise = PoseLandmarker.createFromOptions(vision, buildOpts(fullPath, 'GPU'))
+    .catch(() => PoseLandmarker.createFromOptions(vision, buildOpts(fullPath, null)))
+    .catch(() => PoseLandmarker.createFromOptions(vision, buildOpts(litePath, 'GPU')))
+    .catch(() => PoseLandmarker.createFromOptions(vision, buildOpts(litePath, null)));
   const [landmarker] = await Promise.all([
     posePromise,
     onnxCoach.init().catch((err) => { console.warn('ONNX form model init failed:', err); })
@@ -1154,17 +1162,25 @@ function drawPose(landmarks, mirror = true) {
   if (!landmarks.length) return;
 
   let drawW = width; let drawH = height; let offsetX = 0; let offsetY = 0;
-  if (!mirror && video.videoWidth && video.videoHeight) {
+  const isContain = getComputedStyle(video).objectFit === 'contain';
+  if (isContain && video.videoWidth && video.videoHeight) {
     const scale = Math.min(width / video.videoWidth, height / video.videoHeight);
+    drawW = video.videoWidth * scale;
+    drawH = video.videoHeight * scale;
+    offsetX = (width - drawW) / 2;
+    offsetY = (height - drawH) / 2;
+  } else if (!isContain && video.videoWidth && video.videoHeight) {
+    const scale = Math.max(width / video.videoWidth, height / video.videoHeight);
     drawW = video.videoWidth * scale;
     drawH = video.videoHeight * scale;
     offsetX = (width - drawW) / 2;
     offsetY = (height - drawH) / 2;
   }
 
+  const isFullscreen = document.body.classList.contains('live-fullscreen');
   ctx.save();
   if (mirror) { ctx.translate(width, 0); ctx.scale(-1, 1); }
-  ctx.lineWidth = 2.5;
+  ctx.lineWidth = isFullscreen ? 3.8 : 2.5;
   for (const [a, b] of POSE_CONNECTIONS) {
     if ((landmarks[a]?.visibility ?? 0) < 0.45 || (landmarks[b]?.visibility ?? 0) < 0.45) continue;
     const warn = activeHighlightJoints.has(a) || activeHighlightJoints.has(b);
@@ -1179,7 +1195,7 @@ function drawPose(landmarks, mirror = true) {
     const warn = activeHighlightJoints.has(idx);
     ctx.fillStyle = warn ? '#ffb469' : '#f5fff0';
     ctx.beginPath();
-    ctx.arc(offsetX + point.x * drawW, offsetY + point.y * drawH, warn ? 4.5 : 3, 0, Math.PI * 2);
+    ctx.arc(offsetX + point.x * drawW, offsetY + point.y * drawH, warn ? (isFullscreen ? 6.5 : 4.5) : (isFullscreen ? 4.5 : 3), 0, Math.PI * 2);
     ctx.fill();
   });
   ctx.restore();
@@ -1351,10 +1367,38 @@ function stopCamera() {
 }
 
 $('.today-label').textContent = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
-document.querySelectorAll('.nav-link').forEach((link) => link.addEventListener('click', () => {
+function setLiveFullscreen(enabled) {
+  const active = Boolean(enabled);
+  document.body.classList.toggle('live-fullscreen', active);
+  if (active) {
+    window.scrollTo({ top: 0, behavior: 'auto' });
+    document.querySelectorAll('.nav-link').forEach((item) => {
+      item.classList.toggle('active', item.getAttribute('href') === '#session');
+    });
+  }
+  requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+}
+
+document.querySelectorAll('.nav-link').forEach((link) => link.addEventListener('click', (event) => {
+  const href = link.getAttribute('href');
   document.querySelectorAll('.nav-link').forEach((item) => item.classList.remove('active'));
   link.classList.add('active');
+  if (href === '#session') {
+    event.preventDefault();
+    setLiveFullscreen(true);
+  } else {
+    setLiveFullscreen(false);
+  }
 }));
+$('#openFullLiveBtn')?.addEventListener('click', () => setLiveFullscreen(true));
+$('#exitFullLiveBtn')?.addEventListener('click', () => setLiveFullscreen(false));
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && document.body.classList.contains('live-fullscreen')) {
+    if (!document.querySelector('dialog[open]')) {
+      setLiveFullscreen(false);
+    }
+  }
+});
 window.addEventListener('beforeunload', () => {
   stopCamera();
   threeScenes?.destroy();

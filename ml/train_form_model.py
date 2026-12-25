@@ -87,12 +87,12 @@ class RehabFormNet(nn.Module):
         )
         self.attn_heads = nn.Conv1d(hidden, 4, kernel_size=1)
         self.bio_mlp = nn.Sequential(
-            nn.Linear(16 * 5, 64),
-            nn.LayerNorm(64),
+            nn.Linear(26 * 5, 80),
+            nn.LayerNorm(80),
             nn.GELU(),
             nn.Dropout(0.2),
         )
-        pooled_dim = hidden * 4 + hidden + 64
+        pooled_dim = hidden * 4 + hidden + 80
         self.ex_head = nn.Sequential(
             nn.Linear(pooled_dim, 128),
             nn.LayerNorm(128),
@@ -112,7 +112,7 @@ class RehabFormNet(nn.Module):
 
     def forward(self, x):
         xn = (x - self.feat_mean) / self.feat_std
-        bio = xn[:, :, 45:61]
+        bio = xn[:, :, 45:71]
         b_min = bio.min(1).values
         b_max = bio.max(1).values
         # Use unbiased=False std for clean ONNX export
@@ -187,7 +187,7 @@ def train_and_export(data_dir: Path, epochs: int = 30, seed: int = 42):
     subjects = d["subjects"]
     ex_names = d["exercises"].tolist()
     num_ex = len(ex_names)
-    in_dim = 122
+    in_dim = 142
 
     t0 = time.time()
     X_base = compute_sequence_features(seqs)
